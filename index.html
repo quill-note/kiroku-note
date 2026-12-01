@@ -129,13 +129,14 @@ body { font-family: 'Hiragino Sans', 'Meiryo', sans-serif; background: var(--bg)
 .pri-seg-mini.on { background: var(--primary); }
 .pri-meter-track { display: inline-block; width: 40px; height: 6px; border-radius: 999px; background: #f0e2e0; overflow: hidden; }
 .pri-meter-fill { display: block; height: 100%; border-radius: 999px; background: var(--primary); }
+.badge-pri-high { background: var(--primary-pale); color: var(--primary-dark); }
 .badge-pri-hold { background: #f2f0f0; color: #a39c9c; padding: 2px 10px; border-radius: 8px; }
 /* 優先度入力（セグメントメーター） */
 .pri-seg { display: flex; gap: 4px; width: 100px; flex: none; }
 .pri-seg-cell { flex: 1; height: 4px; border-radius: 2px; background: #ddd; cursor: pointer; transition: background 0.1s; }
 .pri-seg-cell.on { background: var(--primary); }
 .pri-seg-label { font-size: 12px; color: var(--text3); margin-top: 6px; }
-.pri-later-check { display: inline-flex; align-items: center; gap: 3px; font-size: 13px; color: var(--text2); cursor: pointer; user-select: none; }
+.pri-later-check { white-space: nowrap; display: inline-flex; align-items: center; gap: 3px; font-size: 13px; color: var(--text2); cursor: pointer; user-select: none; }
 .pri-later-check .mi { font-size: 18px; color: var(--text3); }
 .pri-later-check.active { color: var(--primary); }
 .pri-later-check.active .mi { color: var(--primary); }
@@ -491,16 +492,11 @@ body { font-family: 'Hiragino Sans', 'Meiryo', sans-serif; background: var(--bg)
       <input type="hidden" id="fSubType">
     </div>
     <div class="form-group" id="fPriorityGroup">
-      <label class="form-label">読みたい度</label>
-      <div style="display:flex;align-items:center;gap:12px">
-        <div class="pri-seg" id="priSeg">
-          <span class="pri-seg-cell" onclick="setPriority('low')"></span>
-          <span class="pri-seg-cell" onclick="setPriority('mid')"></span>
-          <span class="pri-seg-cell" onclick="setPriority('high')"></span>
-        </div>
+      <label class="form-label">優先度 <span style="font-weight:400;color:var(--text3)">（どちらも任意）</span></label>
+      <div style="display:flex;align-items:center;gap:16px">
+        <span class="pri-later-check" id="priHighBtn" onclick="togglePriorityHigh()"><span class="mi mi-sm" id="priHighCheck">check_box_outline_blank</span> 優先（上に固定）</span>
         <span class="pri-later-check" id="priLaterBtn" onclick="togglePriorityLater()"><span class="mi mi-sm" id="priLaterCheck">check_box_outline_blank</span> あとで</span>
       </div>
-      <div class="pri-seg-label" id="priSegLabel">中</div>
     </div>
     <div class="form-group book-search-wrap" id="bookSearchWrap">
       <label class="form-label">タイトル *</label>
@@ -573,7 +569,7 @@ body { font-family: 'Hiragino Sans', 'Meiryo', sans-serif; background: var(--bg)
     <div class="form-group" id="venueGroup" style="display:none">
       <label class="form-label"><span class="mi mi-sm">place</span> 視聴場所</label>
       <div class="venue-group">
-        <button type="button" class="venue-btn" onclick="setVenue('cinema')"><span class="mi mi-sm">movie</span> 映画館</button>
+        <button type="button" class="venue-btn" onclick="setVenue('cinema')"><span class="mi mi-sm">theaters</span> 映画館</button>
         <button type="button" class="venue-btn" onclick="setVenue('tv')"><span class="mi mi-sm">tv</span> テレビ</button>
         <button type="button" class="venue-btn" onclick="setVenue('streaming')"><span class="mi mi-sm">wifi</span> 配信</button>
         <button type="button" class="venue-btn" onclick="setVenue('')"><span class="mi mi-sm">remove_circle_outline</span> なし</button>
@@ -726,7 +722,7 @@ function getSubTypes() {
 function saveSubTypesCfg(cfg) { localStorage.setItem(SUBTYPE_KEY, JSON.stringify(cfg)); }
 const TYPE_SHORT = { book:'本', video:'映像', other:'その他' };
 function categoryLabel(it) { const st = (it.subType||'').trim(); return st || (TYPE_SHORT[it.type]||'その他'); }
-function priRank(it) { const p = it.priority; if(p==='hold') return -1; if(p==='high') return 3; if(p==='low') return 1; return 2; }
+function priRank(it) { const p = it.priority; if(p==='hold') return -1; if(p==='high') return 3; return 2; }
 function breakdownText(arr) {
   const m = {};
   arr.forEach(i => { const k = categoryLabel(i); m[k] = (m[k]||0) + 1; });
@@ -1104,7 +1100,7 @@ function cardHTML(it) {
   const dateStr = formatDate(it.date);
   const dateEl = dateStr ? `<span style="font-size:11px;color:var(--text3);display:flex;align-items:center;gap:2px"><span class="mi mi-sm">event</span>${esc(dateStr)}</span>` : '';
   const venueMap = {cinema:'映画館',tv:'テレビ',streaming:'配信'};
-  const venueIconMap = {cinema:'movie',tv:'tv',streaming:'wifi'};
+  const venueIconMap = {cinema:'theaters',tv:'tv',streaming:'wifi'};
   const venueEl = it.venue && venueMap[it.venue] ? `<span class="badge-venue"><span class="mi mi-sm">${venueIconMap[it.venue]}</span>${venueMap[it.venue]}${it.venue==='streaming'&&getServices(it).length?'：'+getServices(it).map(esc).join(' '):''}</span>` : '';
   // 放送開始・公開年ラベル（映像作品のみ）
   const releaseLabel = it.type==='video' ? '放送・公開 ' : '';
@@ -1118,16 +1114,14 @@ function cardHTML(it) {
   const catLabel = subName || typeLabel;
   let priBadge = '';
   if(it.status === 'want') {
-    const seg = lv => `<span class="badge-pri badge-pri-seg" title="読みたい度">${[1,2,3].map(i=>`<span class="pri-seg-mini${i<=lv?' on':''}"></span>`).join('')}</span>`;
-    if(it.priority === 'high')      priBadge = seg(3);
-    else if(it.priority === 'low')  priBadge = seg(1);
+    // ふつうの作品には何も出さない（印をつけたものだけ目立たせる）
+    if(it.priority === 'high')      priBadge = '<span class="badge-pri badge-pri-high"><span class="mi mi-sm">push_pin</span>優先</span>';
     else if(it.priority === 'hold') priBadge = '<span class="badge-pri badge-pri-hold">あとで</span>';
-    else                            priBadge = seg(2);
   }
   // metaRowを2行に分ける：1行目=種類・ステータス・★、2行目=視聴場所・公開年・視聴日
   const metaRow1 = `<div class="card-meta">
     <span class="badge-type ${typeClass}"><span class="mi mi-sm">${typeIcon}</span> ${esc(catLabel)}</span>
-    <span class="badge-status ${statusClass}"><span class="mi mi-sm">${statusIcon}</span> ${getStatusLabel(it.status,it.type)}</span>
+    ${currentTabFilter === 'want' ? '' : `<span class="badge-status ${statusClass}"><span class="mi mi-sm">${statusIcon}</span> ${getStatusLabel(it.status,it.type)}</span>`}
     ${priBadge}
     ${starRow}
   </div>`;
@@ -1257,22 +1251,17 @@ let _starTemp = 0;
 let _rereadTemp = 0;
 let _priorityTemp = 'mid';
 
-const PRI_LEVEL = { low:1, mid:2, high:3 };
-const PRI_TEXT  = { high:'高', mid:'中', low:'低', hold:'あとで' };
-function setPriority(p) { _priorityTemp = p; renderPriorityButtons(); }
+// 優先度は「優先（上に固定）」「ふつう」「あとで」の3状態。
+// 旧データの low / mid は「ふつう」として扱う（データは書き換えない）
+function togglePriorityHigh()  { _priorityTemp = (_priorityTemp === 'high') ? 'mid' : 'high'; renderPriorityButtons(); }
 function togglePriorityLater() { _priorityTemp = (_priorityTemp === 'hold') ? 'mid' : 'hold'; renderPriorityButtons(); }
 function renderPriorityButtons() {
-  const seg = document.getElementById('priSeg');
-  if(!seg) return;
-  const isHold = _priorityTemp === 'hold';
-  const lv = isHold ? 0 : (PRI_LEVEL[_priorityTemp] || 2);
-  seg.querySelectorAll('.pri-seg-cell').forEach((c, i) => c.classList.toggle('on', i < lv));
-  const later = document.getElementById('priLaterBtn');
-  if(later) later.classList.toggle('active', isHold);
-  const check = document.getElementById('priLaterCheck');
-  if(check) check.textContent = isHold ? 'check_box' : 'check_box_outline_blank';
-  const label = document.getElementById('priSegLabel');
-  if(label) label.textContent = isHold ? '' : (PRI_TEXT[_priorityTemp] || '中');
+  const set = (btnId, checkId, on) => {
+    const b = document.getElementById(btnId); if(b) b.classList.toggle('active', on);
+    const c = document.getElementById(checkId); if(c) c.textContent = on ? 'check_box' : 'check_box_outline_blank';
+  };
+  set('priHighBtn',  'priHighCheck',  _priorityTemp === 'high');
+  set('priLaterBtn', 'priLaterCheck', _priorityTemp === 'hold');
 }
 function updatePriorityVisibility() {
   const isWant = document.getElementById('fStatus').value === 'want';
