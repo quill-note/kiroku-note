@@ -321,6 +321,14 @@ body { font-family: 'Hiragino Sans', 'Meiryo', sans-serif; background: var(--bg)
 .card-cover-info { flex: 1; min-width: 0; }
 
 /* 表紙プレビュー（モーダル内） */
+/* バーコード読み取り */
+.scan-btn { flex-shrink: 0; margin-top: 2px; width: 40px; height: 40px; }
+.scan-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.88); z-index: 300; display: none; flex-direction: column; align-items: center; justify-content: center; padding: 20px; }
+.scan-overlay.active { display: flex; }
+.scan-box { width: 100%; max-width: 420px; border-radius: var(--radius-md); overflow: hidden; background: #000; min-height: 200px; }
+.scan-box video { width: 100% !important; display: block; }
+.scan-hint { color: #fff; font-size: 13px; margin-top: 14px; text-align: center; line-height: 1.7; }
+.scan-close { margin-top: 18px; background: rgba(255,255,255,0.15); color: #fff; border: none; border-radius: 999px; padding: 9px 22px; font-size: 14px; font-family: inherit; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; }
 .cover-preview { width: 60px; height: 84px; object-fit: cover; border-radius: 6px; box-shadow: 0 2px 8px rgba(0,0,0,0.15); flex-shrink:0; }
 
 /* 視聴場所 */
@@ -509,6 +517,7 @@ body { font-family: 'Hiragino Sans', 'Meiryo', sans-serif; background: var(--bg)
           <input class="form-input" id="fTitle" placeholder="タイトルを入力" oninput="onTitleInput()" autocomplete="off">
           <div class="book-candidates" id="bookCandidates" style="display:none"></div>
         </div>
+        <button type="button" class="btn-icon scan-btn" id="scanBtn" onclick="openScanner()" title="バーコードで読み取る" style="display:none"><span class="mi mi-sm">qr_code_scanner</span></button>
         <div id="coverPreviewWrap" style="display:none">
           <img class="cover-preview" id="coverPreviewImg" src="" alt="表紙">
         </div>
@@ -1277,6 +1286,14 @@ function renderPriorityButtons() {
 function updatePriorityVisibility() {
   const isWant = document.getElementById('fStatus').value === 'want';
   document.getElementById('fPriorityGroup').style.display = isWant ? 'block' : 'none';
+  updateScanBtn();
+}
+// 「小説・漫画」かつ「読んだ」のときだけバーコードボタンを表示
+function updateScanBtn() {
+  const btn = document.getElementById('scanBtn');
+  if(!btn) return;
+  const show = document.getElementById('fType').value === 'book' && document.getElementById('fStatus').value === 'done';
+  btn.style.display = show ? 'flex' : 'none';
 }
 function setSubType(name) {
   const cur = document.getElementById('fSubType').value;
@@ -1377,6 +1394,7 @@ function openEdit(id) {
   pushModalState();
 }
 function closeModal() {
+  closeScanner();
   document.getElementById('editModal').classList.remove('active');
   document.getElementById('tagCandidates').style.display = 'none';
   _tagList = [];
@@ -1944,6 +1962,7 @@ function updateBookSearch() {
   const lEl = document.getElementById('authorLabel');
   if(lEl) lEl.textContent = isVideo ? '監督 / 制作' : '作者';
   updateSubTypeOptions();
+  updateScanBtn();
 }
 
 function onTitleInput() {
@@ -2158,6 +2177,166 @@ document.addEventListener('click', e => {
 
 
 
+
+// ─── バーコード読み取り（ISBN） ───
+const SCAN_LIB_URL = 'https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js';
+let _scanner = null;
+let _scanLibPromise = null;
+let _scanBusy = false;
+
+function loadScanLib() {
+  if(window.Html5Qrcode) return Promise.resolve();
+  if(_scanLibPromise) return _scanLibPromise;
+  _scanLibPromise = new Promise((resolve, reject) => {
+    const sc = document.createElement('script');
+    sc.src = SCAN_LIB_URL;
+    sc.onload = () => resolve();
+    sc.onerror = () => { _scanLibPromise = null; reject(new Error('読み取り機能を読み込めませんでした')); };
+    document.head.appendChild(sc);
+  });
+  return _scanLibPromise;
+}
+
+async function openScanner() {
+  const overlay = document.getElementById('scanOverlay');
+  document.getElementById('bookCandidates').style.display = 'none';
+  document.getElementById('scanHint').innerHTML = '本の裏表紙のバーコード（978…で始まる上の段）を<br>枠に合わせてください';
+  overlay.classList.add('active');
+  _scanBusy = false;
+  try {
+    await loadScanLib();
+    if(!overlay.classList.contains('active')) return;
+    _scanner = new Html5Qrcode('scanReader', {
+      formatsToSupport: [Html5QrcodeSupportedFormats.EAN_13],
+      experimentalFeatures: { useBarCodeDetectorIfSupported: true },
+      verbose: false
+    });
+    await _scanner.start(
+      { facingMode: 'environment' },
+      { fps: 10, qrbox: (w, h) => ({ width: Math.floor(Math.min(w, 400) * 0.85), height: Math.floor(Math.min(w, 400) * 0.4) }) },
+      onScanSuccess,
+      () => {}
+    );
+  } catch(e) {
+    const msg = String(e && (e.message || e) || '');
+    const denied = /Permission|NotAllowed|denied/i.test(msg);
+    document.getElementById('scanHint').innerHTML = denied
+      ? 'カメラの使用が許可されていません。<br>ブラウザの設定でカメラを許可してください。'
+      : 'カメラを起動できませんでした。<br>' + esc(msg);
+  }
+}
+
+async function closeScanner() {
+  const overlay = document.getElementById('scanOverlay');
+  if(overlay) overlay.classList.remove('active');
+  const sc = _scanner;
+  _scanner = null;
+  if(sc) {
+    try { await sc.stop(); } catch(e) {}
+    try { sc.clear(); } catch(e) {}
+  }
+}
+
+async function onScanSuccess(text) {
+  const code = String(text || '').replace(/[^0-9]/g, '');
+  // 下段の分類コード（192…）などはISBNではないので無視
+  if(!/^97[89][0-9]{10}$/.test(code)) {
+    document.getElementById('scanHint').innerHTML = '上の段（978…で始まる方）のバーコードを読み取ってください';
+    return;
+  }
+  if(_scanBusy) return;
+  _scanBusy = true;
+  if(navigator.vibrate) { try { navigator.vibrate(60); } catch(e) {} }
+  await closeScanner();
+  showToast('ISBN ' + code + ' を検索中…', 'search');
+  const info = await lookupIsbn(code);
+  if(info) {
+    applyBookInfo(info);
+    showToast('「' + info.title + '」を読み取りました');
+  } else {
+    showToast('この本の情報が見つかりませんでした。タイトルを入力してください', 'info');
+    const t = document.getElementById('fTitle');
+    t.value = '';
+    setTimeout(() => t.focus(), 100);
+  }
+}
+
+function applyBookInfo(info) {
+  document.getElementById('fTitle').value = info.title || '';
+  if(info.authors) document.getElementById('fAuthor').value = info.authors;
+  if(info.publisher) document.getElementById('fPublisher').value = info.publisher;
+  _selectedCoverUrl = info.thumb || '';
+  if(info.thumb) {
+    const img = document.getElementById('coverPreviewImg');
+    img.onerror = () => { img.onerror = null; document.getElementById('coverPreviewWrap').style.display = 'none'; if(_selectedCoverUrl === info.thumb) _selectedCoverUrl = ''; };
+    document.getElementById('coverPreviewWrap').style.display = 'block';
+    img.src = info.thumb;
+  } else {
+    document.getElementById('coverPreviewWrap').style.display = 'none';
+  }
+  document.getElementById('bookCandidates').style.display = 'none';
+}
+
+async function fetchWithTimeout(url, ms) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), ms || 8000);
+  try { return await fetch(url, { signal: controller.signal }); }
+  finally { clearTimeout(timer); }
+}
+
+// Google Books → openBD → 国立国会図書館サーチ の順に探す
+async function lookupIsbn(isbn) {
+  // 1. Google Books
+  try {
+    const gbKey = localStorage.getItem('gbooks-api-key') || '';
+    const res = await fetchWithTimeout(`https://www.googleapis.com/books/v1/volumes?q=isbn:${isbn}${gbKey ? '&key=' + gbKey : ''}`);
+    const data = await res.json();
+    const item = (data.items || [])[0];
+    if(item && item.volumeInfo && item.volumeInfo.title) {
+      const v = item.volumeInfo;
+      const raw = v.imageLinks?.thumbnail || v.imageLinks?.smallThumbnail || '';
+      return {
+        title: v.title,
+        authors: (v.authors || []).join(', '),
+        publisher: v.publisher || '',
+        thumb: raw ? raw.replace('http:', 'https:') : `https://books.google.com/books/content?id=${item.id}&printsec=frontcover&img=1&zoom=1`
+      };
+    }
+  } catch(e) {}
+  // 2. openBD（日本の書籍に強い）
+  try {
+    const res = await fetchWithTimeout(`https://api.openbd.jp/v1/get?isbn=${isbn}`);
+    const data = await res.json();
+    const s = data && data[0] && data[0].summary;
+    if(s && s.title) {
+      return {
+        title: [s.title, s.volume].filter(Boolean).join(' '),
+        authors: (s.author || '').replace(/／著$|／作$|／著者$/,'').trim(),
+        publisher: s.publisher || '',
+        thumb: s.cover || ''
+      };
+    }
+  } catch(e) {}
+  // 3. 国立国会図書館サーチ
+  try {
+    const res = await fetchWithTimeout(`https://ndlsearch.ndl.go.jp/api/opensearch?isbn=${isbn}&cnt=1`);
+    const xml = new DOMParser().parseFromString(await res.text(), 'application/xml');
+    const it = xml.getElementsByTagName('item')[0];
+    if(it) {
+      const pick = tag => { const el = it.getElementsByTagName(tag)[0]; return el ? el.textContent.trim() : ''; };
+      const title = pick('title');
+      if(title) {
+        return {
+          title: [title, pick('dcndl:volume')].filter(Boolean).join(' '),
+          authors: pick('author') || pick('dc:creator'),
+          publisher: pick('dc:publisher'),
+          thumb: `https://ndlsearch.ndl.go.jp/thumbnail/${isbn}.jpg`
+        };
+      }
+    }
+  } catch(e) {}
+  return null;
+}
 
 // ─── TMDb検索（映像作品） ───
 
@@ -2842,5 +3021,11 @@ async function init() {
 init();
 
 </script>
+<!-- バーコード読み取り -->
+<div class="scan-overlay" id="scanOverlay">
+  <div class="scan-box" id="scanReader"></div>
+  <div class="scan-hint" id="scanHint">本の裏表紙のバーコード（978…で始まる上の段）を<br>枠に合わせてください</div>
+  <button type="button" class="scan-close" onclick="closeScanner()"><span class="mi mi-sm">close</span> 閉じる</button>
+</div>
 </body>
 </html>
